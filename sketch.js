@@ -18,6 +18,8 @@ let maxY;
 
 let score = 0;
 let highScore = 0;
+let level = 1;
+let levelAlpha = 0;
 let gameState = "start"; // "start" | "playing" | "gameover"
 let debugOn = false;
 let paused = false;
@@ -212,12 +214,14 @@ class Player {
 
 // normal platform
 class Platform {
-    constructor(x, y, w) {
+    constructor(x, y, w, isBonus = false) {
         this.x = x;
         this.y = y;
         this.w = w;
         this.h = 14;
-        this.type = "normal";
+        this.type = isBonus ? "bonus" : "normal";
+        this.points = isBonus ? 10 : 1;
+        this.scored = false;
     }
 
     update() {}
@@ -229,7 +233,11 @@ class Platform {
 
     draw() {
         noStroke();
-        fill(80, 255, 170);
+        if (this.type === "bonus") {
+            fill(255, 220, 70);
+        } else {
+            fill(80, 255, 170);
+        }
         rect(this.x, this.y, this.w, this.h);
     }
 }
@@ -251,6 +259,11 @@ function checkPlatforms() {
             player.jump();
             player.squashTimer = 8;
 
+            if (!p.scored) {
+                score += p.points;
+                p.scored = true;
+            }
+
             break; // only one landing per frame
         }
     }
@@ -267,16 +280,17 @@ function updateCam() {
 
 // keep generating platforms above the camera
 function platformGenerator() {
-    let step = min(floor(score / 50), 6);
-    let minGap = 45 + step * 10;
-    let maxGap = 70 + step * 10;
+    let step = min(floor(score / 50), 4);
+    let minGap = 75 + step * 7;
+    let maxGap = 112 + step * 5;
     let minW = 85 - step * 5;
     let maxW = 115 - step * 5;
 
     while (maxY > camY - 100) {
         maxY -= random(minGap, maxGap);
         let w = random(minW, maxW);
-        platforms.push(new Platform(random(0, W - w), maxY, w));
+        let isBonus = random() < 0.05;
+        platforms.push(new Platform(random(0, W - w), maxY, w, isBonus));
     }
 }
 
@@ -292,11 +306,14 @@ function resetGame() {
     dustParticles = [];
     camY = 0;
     score = 0;
+    level = 1;
+    levelAlpha = 255;
     jumpCount = 0;
     startTime = millis();
 
     // ground, full width
     platforms.push(new Platform(0, H - 40, W));
+    platforms[0].scored = true;
     maxY = H - 40;
 
     platformGenerator();
@@ -315,6 +332,7 @@ function drawScore() {
 
     textAlign(LEFT, TOP);
     text("SCORE " + score, 12, 12);
+    text("LEVEL " + level, 142, 12);
 
     textAlign(RIGHT, TOP);
     fill(...GREEN);
@@ -450,7 +468,15 @@ function draw() {
         }
         dustParticles = dustParticles.filter(d => !d.isDead());
 
-        score = floor(-camY / 10);
+        let newLevel = floor(score / 50) + 1;
+        if (newLevel > level) {
+            level = newLevel;
+            levelAlpha = 255;
+        }
+
+        if (levelAlpha > 0) {
+            levelAlpha = max(0, levelAlpha - 3);
+        }
 
         if (score > highScore) {
             highScore = score;
@@ -480,6 +506,13 @@ function draw() {
     pop();
 
     drawScore();
+    if (levelAlpha > 0) {
+        textFont("Courier New");
+        textAlign(CENTER, CENTER);
+        textSize(28);
+        fill(GREEN[0], GREEN[1], GREEN[2], levelAlpha);
+        text("LEVEL " + level, W / 2, H * 0.28);
+    }
     if (debugOn) drawDebugOverlay();
     if (paused) drawPausedOverlay();
 }
