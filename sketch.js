@@ -242,6 +242,32 @@ class Platform {
     }
 }
 
+// moving platform — slides left/right, bounces off the screen edges
+class MovingPlatform extends Platform {
+    constructor(x, y, w) {
+        super(x, y, w);
+        this.type = "moving";
+        this.points = 5;
+        this.speed = random(1, 2.5) * (random() < 0.5 ? -1 : 1);
+    }
+
+    update() {
+        this.x += this.speed;
+
+        if (this.x < 0 || this.x + this.w > W) {
+            this.speed *= -1;
+        }
+
+        this.x = constrain(this.x, 0, W - this.w);
+    }
+
+    draw() {
+        noStroke();
+        fill(180, 90, 255);
+        rect(this.x, this.y, this.w, this.h);
+    }
+}
+
 // check for a landing and auto-bounce the player
 function checkPlatforms() {
     if (player.vy < 0) return; // only check while falling
@@ -285,12 +311,22 @@ function platformGenerator() {
     let maxGap = 112 + step * 5;
     let minW = 85 - step * 5;
     let maxW = 115 - step * 5;
+    let maxOffset = min(100 + score, 200);
 
     while (maxY > camY - 100) {
         maxY -= random(minGap, maxGap);
         let w = random(minW, maxW);
-        let isBonus = random() < 0.05;
-        platforms.push(new Platform(random(0, W - w), maxY, w, isBonus));
+        let prev = platforms[platforms.length - 1];
+        let prevCenter = prev.x + prev.w / 2;
+        let x = random(max(0, prevCenter - maxOffset - w / 2), min(W - w, prevCenter + maxOffset - w / 2));
+        let r = random();
+        if (r < 0.05) {
+            platforms.push(new Platform(x, maxY, w, true));
+        } else if (level >= 5 && r < 0.20) {
+            platforms.push(new MovingPlatform(x, maxY, w));
+        } else {
+            platforms.push(new Platform(x, maxY, w, false));
+        }
     }
 }
 
