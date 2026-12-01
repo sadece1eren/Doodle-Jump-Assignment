@@ -5,14 +5,17 @@
 const W = 400;
 const H = 600;
 
-// colors
-const GREEN = [90, 240, 160];
-const WHITE = [210, 240, 220];
+// colors (VC palette)
+const CYAN = [0, 245, 255];
+const PINK = [255, 46, 155];
+const GOLD = [255, 205, 55];
+const WHITE = [255, 240, 250];
 
 // game variables
 let player;
 let platforms = [];
 let dustParticles = []; // little puffs that appear when the robot jumps/lands
+let scorePopups = [];
 let camY = 0;
 let maxY;
 
@@ -27,6 +30,192 @@ let jumpCount = 0; // how many times we've bounced this run
 let startTime = 0; // millis() when the run started, used to show survival time
 let finalTime = 0; // survival time, frozen the moment the run ends
 
+// background music variables
+const TRACKS = [
+    {
+        name: "Midnight City :)",
+        stepMs: 140,
+        lead: [71, 0, 76, 0, 75, 0, 71, 68, 0, 0, 71, 0, 76, 0, 75, 0, 71, 0, 78, 0, 76, 0, 75, 71, 0, 0, 76, 0, 75, 0, 71, 0],
+        bass: [56, 56, 68, 56, 56, 56, 68, 56, 52, 52, 64, 52, 52, 52, 64, 52, 59, 59, 71, 59, 59, 59, 71, 59, 54, 54, 66, 54, 54, 54, 66, 54]
+    },
+    {
+        name: "Flower in a Hurricane :)",
+        stepMs: 130,
+        lead: [62, 65, 69, 74, 72, 69, 65, 62, 70, 74, 77, 74, 72, 70, 69, 65, 69, 72, 76, 72, 69, 65, 62, 65, 67, 70, 74, 72, 69, 67, 64, 62],
+        bass: [50, 50, 62, 50, 50, 50, 62, 50, 46, 46, 58, 46, 46, 46, 58, 46, 53, 53, 65, 53, 53, 53, 65, 53, 48, 48, 60, 48, 48, 48, 60, 48]
+    },
+    {
+        name: "Hot Together :)",
+        stepMs: 125,
+        lead: [72, 0, 75, 77, 0, 80, 77, 75, 72, 0, 70, 72, 0, 0, 68, 0, 70, 0, 72, 75, 0, 77, 75, 72, 75, 0, 77, 80, 0, 77, 75, 72],
+        bass: [53, 65, 53, 65, 53, 65, 53, 65, 56, 68, 56, 68, 56, 68, 56, 68, 58, 70, 58, 70, 58, 70, 58, 70, 60, 72, 60, 72, 60, 72, 60, 72]
+    },
+    {
+        name: "Love Is a Long Road :)",
+        stepMs: 120,
+        lead: [69, 0, 72, 0, 74, 0, 76, 74, 72, 0, 69, 0, 67, 0, 69, 0, 72, 0, 74, 0, 76, 0, 79, 76, 74, 0, 72, 0, 69, 0, 67, 0],
+        bass: [45, 45, 45, 45, 45, 45, 45, 45, 43, 43, 43, 43, 43, 43, 43, 43, 41, 41, 41, 41, 41, 41, 41, 41, 40, 40, 40, 40, 43, 43, 43, 43]
+    }
+];
+
+let musicOn = true;
+let audioCtx = null;
+let musicTimer = null;
+let currentTrack = 0;
+let currentStep = 0;
+let trackBannerAlpha = 0;
+
+function playJumpSound() {
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+
+    let now = audioCtx.currentTime;
+    let osc = audioCtx.createOscillator();
+    let gain = audioCtx.createGain();
+
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(580, now + 0.12);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.14);
+}
+
+function playSynthNote(midi, dur, type, vol) {
+    if (!audioCtx || !midi) return;
+    let now = audioCtx.currentTime;
+    let osc = audioCtx.createOscillator();
+    let filter = audioCtx.createBiquadFilter();
+    let gain = audioCtx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(440 * Math.pow(2, (midi - 69) / 12), now);
+
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(type === "sawtooth" ? 1500 : 900, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+}
+
+function startMusic() {
+    if (!musicOn) return;
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+    if (musicTimer) return;
+
+    let scheduleStep = () => {
+        if (!musicOn) return;
+        let track = TRACKS[currentTrack];
+        let idx = currentStep % track.lead.length;
+
+        playSynthNote(track.lead[idx], (track.stepMs / 1000) * 1.35, "sawtooth", 0.055);
+        playSynthNote(track.bass[idx], (track.stepMs / 1000) * 0.9, "triangle", 0.075);
+
+        currentStep++;
+        if (currentStep >= track.lead.length * 6) {
+            currentStep = 0;
+            currentTrack = (currentTrack + 1) % TRACKS.length;
+        }
+        musicTimer = setTimeout(scheduleStep, TRACKS[currentTrack].stepMs);
+    };
+    scheduleStep();
+}
+
+function stopMusic() {
+    if (musicTimer) {
+        clearTimeout(musicTimer);
+        musicTimer = null;
+    }
+}
+
+function toggleMusic() {
+    musicOn = !musicOn;
+    trackBannerAlpha = 255;
+    if (musicOn) {
+        startMusic();
+    } else {
+        stopMusic();
+    }
+}
+
+function isMusicButtonClicked(mx, my) {
+    return mx >= 260 && mx <= 296 && my >= 5 && my <= 35;
+}
+
+function drawMusicButton() {
+    push();
+    let bx = 264;
+    let by = 9;
+    let bw = 28;
+    let bh = 22;
+
+    fill(18, 6, 40, 200);
+    stroke(musicOn ? color(...CYAN) : color(170, 70, 125));
+    strokeWeight(1.5);
+    rect(bx, by, bw, bh, 5);
+
+    // speaker icon
+    noStroke();
+    fill(musicOn ? color(...CYAN) : color(170, 70, 125));
+    rect(bx + 6, by + 8, 4, 6, 1);
+    triangle(bx + 10, by + 8, bx + 15, by + 4, bx + 15, by + 18);
+    triangle(bx + 10, by + 8, bx + 10, by + 14, bx + 15, by + 18);
+
+    if (musicOn) {
+        noFill();
+        stroke(...PINK);
+        strokeWeight(1.5);
+        arc(bx + 16, by + 11, 7, 9, -HALF_PI + 0.3, HALF_PI - 0.3);
+        arc(bx + 16, by + 11, 13, 15, -HALF_PI + 0.3, HALF_PI - 0.3);
+    } else {
+        stroke(...PINK);
+        strokeWeight(1.8);
+        line(bx + 18, by + 8, bx + 23, by + 14);
+        line(bx + 23, by + 8, bx + 18, by + 14);
+    }
+
+    if (trackBannerAlpha > 0) {
+        noStroke();
+        textFont("Rajdhani");
+        textStyle(BOLD);
+        textAlign(CENTER, TOP);
+        textSize(12);
+        if (musicOn) {
+            fill(CYAN[0], CYAN[1], CYAN[2], trackBannerAlpha);
+            text("♪ Flash FM", W / 2, 36);
+        } else {
+            fill(PINK[0], PINK[1], PINK[2], trackBannerAlpha);
+            text("Flash FM", W / 2, 36);
+        }
+        trackBannerAlpha = max(0, trackBannerAlpha - 2);
+    }
+    pop();
+}
+
 // a single dust puff
 class Dust {
     constructor(x, y) {
@@ -36,6 +225,7 @@ class Dust {
         this.vy = random(-2, -0.5);
         this.size = random(6, 12);
         this.life = 255; // acts as alpha, counts down to 0
+        this.isPink = random() < 0.5;
     }
 
     update() {
@@ -47,7 +237,11 @@ class Dust {
 
     draw() {
         noStroke();
-        fill(210, 210, 210, this.life);
+        if (this.isPink) {
+            fill(255, 120, 200, this.life);
+        } else {
+            fill(120, 245, 255, this.life);
+        }
         circle(this.x, this.y, this.size);
     }
 
@@ -59,6 +253,37 @@ class Dust {
 function spawnDust(x, y, count) {
     for (let i = 0; i < count; i++) {
         dustParticles.push(new Dust(x, y));
+    }
+}
+
+class ScorePopup {
+    constructor(x, y, points, col) {
+        this.x = x;
+        this.y = y;
+        this.points = points;
+        this.col = col;
+        this.vy = -0.6;
+        this.life = 255;
+    }
+
+    update() {
+        this.y += this.vy;
+        this.life -= 7;
+    }
+
+    draw() {
+        textFont("Rajdhani");
+        textStyle(BOLD);
+        textAlign(CENTER, TOP);
+        textSize(15);
+        fill(15, 5, 30, this.life);
+        text("+" + this.points, this.x + 1, this.y + 1);
+        fill(this.col[0], this.col[1], this.col[2], this.life);
+        text("+" + this.points, this.x, this.y);
+    }
+
+    isDead() {
+        return this.life <= 0;
     }
 }
 
@@ -84,6 +309,7 @@ class Player {
     jump() {
         this.vy = this.jumpForce;
         spawnDust(this.x + this.w / 2, this.y + this.h, 8); // dust kicks off the ground
+        playJumpSound();
         jumpCount++;
     }
 
@@ -117,7 +343,7 @@ class Player {
         }
     }
 
-    // draw player — a little robot
+    // draw player — a little robot (Vice City edition)
     draw() {
         push();
         translate(this.x + this.w / 2, this.y + this.h / 2); // origin = robot's center
@@ -148,25 +374,25 @@ class Player {
         const headY = -h / 2 + headH / 2;
         const bodyY = h / 2 - bodyH / 2;
 
-        // antenna with a blinking light on top
-        stroke(30);
+        // antenna with a blinking neon light on top
+        stroke(20, 8, 40);
         strokeWeight(2);
         line(0, headY - headH / 2, 0, headY - headH / 2 - h * 0.18);
         noStroke();
-        fill(frameCount % 40 < 20 ? color(255, 90, 90) : color(255, 190, 90));
-        circle(0, headY - headH / 2 - h * 0.18, w * 0.14);
+        fill(frameCount % 40 < 20 ? color(255, 46, 155) : color(0, 245, 255));
+        circle(0, headY - headH / 2 - h * 0.18, w * 0.15);
 
-        // head
-        stroke(30);
+        // head (pastel white)
+        stroke(20, 8, 40);
         strokeWeight(2);
-        fill(205, 228, 232);
+        fill(250, 238, 248);
         rect(0, headY, w * 0.8, headH, 6);
 
         // eyes — blink occasionally, look slightly toward movement direction
         const lookX = this.facingDir * 2;
         const blinking = frameCount % 150 > 144;
         noStroke();
-        fill(20);
+        fill(25, 10, 45);
         if (blinking) {
             rect(-w * 0.16 + lookX, headY, w * 0.16, 2);
             rect(w * 0.16 + lookX, headY, w * 0.16, 2);
@@ -175,34 +401,34 @@ class Player {
             circle(w * 0.16 + lookX, headY, w * 0.14);
         }
 
-        // torso
-        stroke(30);
+        // torso (Vice City pastel cyan suit)
+        stroke(20, 8, 40);
         strokeWeight(2);
-        fill(95, 165, 205);
+        fill(65, 210, 235);
         rect(0, bodyY, w * 0.95, bodyH, 6);
 
-        // chest light
+        // chest light (hot neon pink)
         noStroke();
-        fill(90, 230, 210);
-        rect(0, bodyY, w * 0.3, bodyH * 0.3, 3);
+        fill(255, 46, 155);
+        rect(0, bodyY, w * 0.32, bodyH * 0.32, 3);
 
         // arms, gentle idle sway
         const armSway = sin(frameCount * 0.15) * 2;
-        stroke(30);
+        stroke(20, 8, 40);
         strokeWeight(2);
-        fill(95, 165, 205);
+        fill(255, 110, 185);
         rect(-w * 0.58, bodyY + armSway, w * 0.18, bodyH * 0.55, 4);
         rect(w * 0.58, bodyY - armSway, w * 0.18, bodyH * 0.55, 4);
 
         // legs
         noStroke();
-        fill(75, 135, 175);
+        fill(40, 145, 185);
         rect(-w * 0.22, h / 2 - h * 0.06, w * 0.24, h * 0.14, 3);
         rect(w * 0.22, h / 2 - h * 0.06, w * 0.24, h * 0.14, 3);
 
         // thruster flames while launching upward
         if (this.vy < -1) {
-            fill(255, 160, 60, 220);
+            fill(255, 46, 155, 230);
             const flameH = map(-this.vy, 1, 13, 4, 18);
             triangle(-w * 0.22 - 4, h / 2, -w * 0.22 + 4, h / 2, -w * 0.22, h / 2 + flameH);
             triangle(w * 0.22 - 4, h / 2, w * 0.22 + 4, h / 2, w * 0.22, h / 2 + flameH);
@@ -234,11 +460,16 @@ class Platform {
     draw() {
         noStroke();
         if (this.type === "bonus") {
-            fill(255, 220, 70);
+            fill(...GOLD);
+            rect(this.x, this.y, this.w, this.h, 4);
+            fill(255, 245, 180, 180);
+            rect(this.x + 2, this.y + 1, this.w - 4, 3, 2);
         } else {
-            fill(80, 255, 170);
+            fill(...CYAN);
+            rect(this.x, this.y, this.w, this.h, 4);
+            fill(210, 252, 255, 190);
+            rect(this.x + 2, this.y + 1, this.w - 4, 3, 2);
         }
-        rect(this.x, this.y, this.w, this.h);
     }
 }
 
@@ -263,8 +494,50 @@ class MovingPlatform extends Platform {
 
     draw() {
         noStroke();
-        fill(180, 90, 255);
-        rect(this.x, this.y, this.w, this.h);
+        fill(...PINK);
+        rect(this.x, this.y, this.w, this.h, 4);
+        fill(255, 185, 225, 190);
+        rect(this.x + 2, this.y + 1, this.w - 4, 3, 2);
+    }
+}
+
+// breaking platform — crumbles and fades out once you land on it
+class BreakingPlatform extends Platform {
+    constructor(x, y, w) {
+        super(x, y, w);
+        this.type = "breaking";
+        this.points = 4;
+        this.broken = false;
+        this.breakTimer = 0;
+    }
+
+    update() {
+        if (this.broken) {
+            this.breakTimer++;
+        }
+    }
+
+    isLandable() {
+        return !this.broken;
+    }
+
+    draw() {
+        noStroke();
+
+        if (!this.broken) {
+            fill(255, 105, 80);
+            rect(this.x, this.y, this.w, this.h, 4);
+
+            stroke(120, 20, 55);
+            strokeWeight(1.5);
+            line(this.x + this.w * 0.3, this.y + 2, this.x + this.w * 0.38, this.y + this.h - 2);
+            line(this.x + this.w * 0.65, this.y + 2, this.x + this.w * 0.57, this.y + this.h - 2);
+            noStroke();
+        } else {
+            fill(255, 105, 80, max(0, 255 - this.breakTimer * 15));
+            rect(this.x, this.y + this.breakTimer * 2, this.w / 2 - 2, this.h, 3);
+            rect(this.x + this.w / 2 + 2, this.y + this.breakTimer * 3, this.w / 2 - 2, this.h, 3);
+        }
     }
 }
 
@@ -286,8 +559,20 @@ function checkPlatforms() {
             player.squashTimer = 8;
 
             if (!p.scored) {
-                score += p.points;
+                let pts = p.points;
+                if (level >= 5 && p.type !== "breaking") {
+                    pts *= 2;
+                }
+                score += pts;
                 p.scored = true;
+                let col = [random(80, 255), random(80, 255), random(80, 255)];
+                col[floor(random(3))] = 255;
+                scorePopups.push(new ScorePopup(player.x + player.w / 2, p.y - 2, pts, col));
+            }
+
+            if (p instanceof BreakingPlatform) {
+                p.broken = true;
+                spawnDust(p.x + p.w / 2, p.y + p.h / 2, 10);
             }
 
             break; // only one landing per frame
@@ -322,7 +607,9 @@ function platformGenerator() {
         let r = random();
         if (r < 0.05) {
             platforms.push(new Platform(x, maxY, w, true));
-        } else if (level >= 5 && r < 0.20) {
+        } else if (level >= 5 && r < 0.45) {
+            platforms.push(new BreakingPlatform(x, maxY, w));
+        } else if (level >= 10 && r < 0.60 && prev.type !== "breaking") {
             platforms.push(new MovingPlatform(x, maxY, w));
         } else {
             platforms.push(new Platform(x, maxY, w, false));
@@ -332,7 +619,7 @@ function platformGenerator() {
 
 // remove platforms that are below the screen, or fully faded breaking ones
 function removePlatforms() {
-    platforms = platforms.filter(p => p.y < camY + H + 50);
+    platforms = platforms.filter(p => p.y < camY + H + 50 && !(p.broken && p.breakTimer > 18));
 }
 
 // start or restart game
@@ -340,6 +627,7 @@ function resetGame() {
     player = new Player(W / 2, H - 100);
     platforms = [];
     dustParticles = [];
+    scorePopups = [];
     camY = 0;
     score = 0;
     level = 1;
@@ -358,109 +646,283 @@ function resetGame() {
 function startGame() {
     resetGame();
     gameState = "playing";
+    startMusic();
+}
+
+// Vice City sunset & palm skyline background
+function drawViceCityBackground() {
+    noFill();
+    let horizonY = H * 0.78;
+
+    // twilight violet to tropical sunset gradient
+    for (let y = 0; y < horizonY; y += 2) {
+        let t = y / horizonY;
+        let c;
+        if (t < 0.45) {
+            c = lerpColor(color(15, 6, 36), color(68, 16, 102), t / 0.45);
+        } else if (t < 0.8) {
+            c = lerpColor(color(68, 16, 102), color(190, 42, 114), (t - 0.45) / 0.35);
+        } else {
+            c = lerpColor(color(190, 42, 114), color(255, 132, 74), (t - 0.8) / 0.2);
+        }
+        stroke(c);
+        strokeWeight(2);
+        line(0, y, W, y);
+    }
+
+    // upper sky stars
+    noStroke();
+    fill(255, 235, 250, 160);
+    circle(45, 55, 2);
+    circle(115, 92, 1.5);
+    circle(195, 42, 2);
+    circle(285, 78, 1.5);
+    circle(345, 48, 2);
+    circle(78, 145, 1.5);
+    circle(318, 132, 1.5);
+
+    // retro striped Vice City sun
+    let sunX = W / 2;
+    let sunY = horizonY - 22;
+    let sunR = 78;
+    for (let dy = -sunR; dy <= sunR; dy += 2) {
+        if (sunY + dy > horizonY) break;
+        // horizontal synthwave cutouts on lower half of sun
+        if (dy > 8 && floor(dy / 7) % 2 === 0) continue;
+        let halfW = sqrt(sunR * sunR - dy * dy);
+        let st = map(dy, -sunR, sunR, 0, 1);
+        stroke(lerpColor(color(255, 224, 90, 230), color(255, 52, 145, 230), st));
+        strokeWeight(2);
+        line(sunX - halfW, sunY + dy, sunX + halfW, sunY + dy);
+    }
+
+    // distant downtown Miami / Vice City skyline silhouettes
+    noStroke();
+    fill(22, 8, 44);
+    rect(18, horizonY - 46, 26, 46);
+    rect(48, horizonY - 68, 22, 68);
+    rect(74, horizonY - 36, 28, 36);
+    rect(112, horizonY - 54, 18, 54);
+    rect(268, horizonY - 48, 24, 48);
+    rect(296, horizonY - 74, 26, 74);
+    rect(326, horizonY - 40, 22, 40);
+    rect(354, horizonY - 58, 28, 58);
+
+    // palm tree silhouettes (left & right)
+    drawPalmSilhouette(26, horizonY, 0.95, 1);
+    drawPalmSilhouette(W - 28, horizonY, 1.05, -1);
+
+    // ocean / neon boulevard below horizon
+    fill(14, 5, 30);
+    rect(0, horizonY, W, H - horizonY);
+
+    // subtle neon water/grid reflections
+    stroke(255, 46, 155, 70);
+    strokeWeight(1.5);
+    line(0, horizonY, W, horizonY);
+    for (let i = 1; i <= 6; i++) {
+        let gy = horizonY + i * i * 3.5;
+        if (gy < H) {
+            stroke(0, 245, 255, 45 - i * 5);
+            line(0, gy, W, gy);
+        }
+    }
+}
+
+function drawPalmSilhouette(baseX, baseY, s, dir) {
+    push();
+    translate(baseX, baseY);
+    scale(dir * s, s);
+    fill(16, 6, 34);
+    noStroke();
+
+    // curved trunk
+    beginShape();
+    vertex(-4, 0);
+    vertex(4, 0);
+    vertex(14, -55);
+    vertex(24, -105);
+    vertex(19, -106);
+    vertex(8, -55);
+    endShape(CLOSE);
+
+    // palm fronds
+    let topX = 21;
+    let topY = -105;
+    stroke(16, 6, 34);
+    strokeWeight(3);
+    noFill();
+    arc(topX - 18, topY + 6, 38, 22, PI, TWO_PI - 0.3);
+    arc(topX + 18, topY + 8, 40, 24, PI + 0.2, TWO_PI);
+    arc(topX - 14, topY + 14, 34, 24, PI + 0.1, TWO_PI - 0.4);
+    arc(topX + 15, topY + 16, 34, 24, PI + 0.3, TWO_PI - 0.1);
+    pop();
+}
+
+function drawWantedStar(cx, cy, r1, r2) {
+    beginShape();
+    for (let i = 0; i < 10; i++) {
+        let angle = -HALF_PI + (i * PI) / 5;
+        let r = i % 2 === 0 ? r1 : r2;
+        vertex(cx + cos(angle) * r, cy + sin(angle) * r);
+    }
+    endShape(CLOSE);
 }
 
 // draw score
 function drawScore() {
-    textFont("Courier New");
-    fill(...WHITE);
-    textSize(18);
+    textFont("Rajdhani");
+    textStyle(BOLD);
+    textSize(19);
+
+    let scoreText = "SCORE " + score;
+    let levelText = "LEVEL " + level;
+    let levelX = 12 + textWidth(scoreText) + 12;
 
     textAlign(LEFT, TOP);
-    text("SCORE " + score, 12, 12);
-    text("LEVEL " + level, 142, 12);
+    fill(15, 5, 30, 180);
+    text(scoreText, 13, 13);
+    text(levelText, levelX + 1, 13);
+
+    fill(...WHITE);
+    text(scoreText, 12, 12);
+    fill(...PINK);
+    text(levelText, levelX, 12);
+
+    let stars = min(1 + floor(level / 5), 6);
+    let starX = levelX + textWidth(levelText) + 8;
+    let starY = 20;
+    noStroke();
+    for (let i = 0; i < stars; i++) {
+        let cx = starX + i * 12;
+        fill(15, 5, 30, 160);
+        drawWantedStar(cx + 1, starY + 1, 5.2, 2.2);
+        fill(255);
+        drawWantedStar(cx, starY, 5.2, 2.2);
+    }
+
+    drawMusicButton();
 
     textAlign(RIGHT, TOP);
-    fill(...GREEN);
+    fill(15, 5, 30, 180);
+    text("BEST " + highScore, W - 11, 13);
+    fill(...GOLD);
     text("BEST " + highScore, W - 12, 12);
 }
 
 // start screen
 function drawStartScreen() {
-    textFont("Courier New");
+    drawMusicButton();
 
-    fill(...GREEN);
+    textFont("Pacifico");
+    textStyle(NORMAL);
     textAlign(CENTER, CENTER);
-    textSize(32);
-    text("> DOODLE_JUMP", W / 2, H / 2 - 110);
+    textSize(38);
 
+    // neon cyan & hot pink Vice City title
+    fill(...CYAN);
+    text("Doodle Jump", W / 2 + 2, H / 2 - 118);
+    fill(...PINK);
+    text("Doodle Jump", W / 2, H / 2 - 120);
+
+    textFont("Rajdhani");
+    textStyle(BOLD);
     fill(...WHITE);
-    textSize(14);
-    text("ARROW KEYS or A / D to move", W / 2, H / 2 - 40);
-    text("Land on platforms. Don't fall!", W / 2, H / 2 - 16);
+    textSize(15);
+    text("ARROW KEYS or A / D to move", W / 2, H / 2 - 42);
+    text("Land on platforms. Don't fall!", W / 2, H / 2 - 18);
 
-    noFill();
-    stroke(...GREEN);
+    fill(18, 6, 40, 190);
+    stroke(...CYAN);
     strokeWeight(2);
-    rect(W / 2 - 80, H / 2 + 20, 160, 44, 3);
+    rect(W / 2 - 84, H / 2 + 20, 168, 44, 6);
 
     noStroke();
-    fill(...GREEN);
-    textSize(16);
+    fill(...CYAN);
+    textSize(17);
     text("[ SPACE ] RUN", W / 2, H / 2 + 42);
 
     if (highScore > 0) {
-        fill(...WHITE);
-        textSize(13);
+        fill(...GOLD);
+        textSize(15);
         text("BEST: " + highScore, W / 2, H / 2 + 95);
     }
 }
 
 // game over screen
 function drawGameOver() {
-    textFont("Courier New");
+    noStroke();
+    fill(14, 5, 30, 165);
+    rect(36, H / 2 - 125, W - 72, 235, 10);
+    stroke(...PINK);
+    strokeWeight(1.5);
+    noFill();
+    rect(36, H / 2 - 125, W - 72, 235, 10);
 
-    fill(255, 100, 80);
+    noStroke();
+    textFont("Pacifico");
+    textStyle(NORMAL);
     textAlign(CENTER, CENTER);
-    textSize(30);
-    text("> GAME OVER", W / 2, H / 2 - 80);
+    textSize(34);
+    fill(...CYAN);
+    text("Game Over", W / 2 + 2, H / 2 - 83);
+    fill(...PINK);
+    text("Game Over", W / 2, H / 2 - 85);
+
+    textFont("Rajdhani");
+    textStyle(BOLD);
+    fill(...WHITE);
+    textSize(20);
+    text("SCORE: " + score, W / 2, H / 2 - 28);
+
+    fill(...GOLD);
+    textSize(17);
+    text("BEST: " + highScore, W / 2, H / 2 + 4);
 
     fill(...WHITE);
-    textSize(18);
-    text("SCORE: " + score, W / 2, H / 2 - 30);
+    textSize(14);
+    text("Jumps: " + jumpCount + "   Time: " + finalTime + "s", W / 2, H / 2 + 34);
 
-    fill(...GREEN);
-    textSize(16);
-    text("BEST: " + highScore, W / 2, H / 2 + 5);
-
-    fill(...WHITE);
-    textSize(13);
-    text("Jumps: " + jumpCount + "   Time: " + finalTime + "s", W / 2, H / 2 + 35);
-
-    fill(...GREEN);
-    textSize(16);
-    text("[ R ] RESTART", W / 2, H / 2 + 65);
+    fill(...CYAN);
+    textSize(17);
+    text("[ R ] RESTART", W / 2, H / 2 + 72);
 }
 
 // paused overlay
 function drawPausedOverlay() {
     noStroke();
-    fill(8, 9, 11, 180);
+    fill(14, 5, 30, 200);
     rect(0, 0, W, H);
 
-    textFont("Courier New");
+    textFont("Pacifico");
+    textStyle(NORMAL);
     textAlign(CENTER, CENTER);
-    fill(...GREEN);
-    textSize(26);
-    text("PAUSED", W / 2, H / 2 - 10);
+    textSize(32);
+    fill(...CYAN);
+    text("Paused", W / 2 + 2, H / 2 - 16);
+    fill(...PINK);
+    text("Paused", W / 2, H / 2 - 18);
 
+    textFont("Rajdhani");
+    textStyle(BOLD);
     fill(...WHITE);
-    textSize(14);
-    text("[ P ] RESUME", W / 2, H / 2 + 24);
-    text("[ Q ] QUIT TO MENU", W / 2, H / 2 + 48);
+    textSize(16);
+    text("[ P ] RESUME", W / 2, H / 2 + 28);
+    text("[ Q ] QUIT TO MENU", W / 2, H / 2 + 54);
 }
 
 // debug overlay
 function drawDebugOverlay() {
-    textFont("Courier New");
+    textFont("Rajdhani");
+    textStyle(BOLD);
     textAlign(LEFT, TOP);
-    textSize(11);
-    fill(...GREEN);
+    textSize(12);
+    fill(...CYAN);
 
-    text("fps: " + Math.round(frameRate()), 12, H - 70);
-    text("platforms: " + platforms.length, 12, H - 56);
-    text("camY: " + Math.round(camY), 12, H - 42);
-    text("vy: " + player.vy.toFixed(2), 12, H - 28);
+    text("fps: " + Math.round(frameRate()), 12, H - 72);
+    text("platforms: " + platforms.length, 12, H - 58);
+    text("camY: " + Math.round(camY), 12, H - 44);
+    text("vy: " + player.vy.toFixed(2), 12, H - 30);
 }
 
 // initialize the game
@@ -472,7 +934,7 @@ function setup() {
 
 // main loop
 function draw() {
-    background(10, 12, 14);
+    drawViceCityBackground();
 
     if (gameState === "start") {
         drawStartScreen();
@@ -503,6 +965,11 @@ function draw() {
             d.update();
         }
         dustParticles = dustParticles.filter(d => !d.isDead());
+
+        for (let s of scorePopups) {
+            s.update();
+        }
+        scorePopups = scorePopups.filter(s => !s.isDead());
 
         let newLevel = floor(score / 50) + 1;
         if (newLevel > level) {
@@ -537,17 +1004,24 @@ function draw() {
         d.draw();
     }
 
+    for (let s of scorePopups) {
+        s.draw();
+    }
+
     player.draw();
 
     pop();
 
     drawScore();
     if (levelAlpha > 0) {
-        textFont("Courier New");
+        textFont("Pacifico");
+        textStyle(NORMAL);
         textAlign(CENTER, CENTER);
-        textSize(28);
-        fill(GREEN[0], GREEN[1], GREEN[2], levelAlpha);
-        text("LEVEL " + level, W / 2, H * 0.28);
+        textSize(30);
+        fill(CYAN[0], CYAN[1], CYAN[2], levelAlpha);
+        text("Level " + level, W / 2 + 2, H * 0.28 + 2);
+        fill(PINK[0], PINK[1], PINK[2], levelAlpha);
+        text("Level " + level, W / 2, H * 0.28);
     }
     if (debugOn) drawDebugOverlay();
     if (paused) drawPausedOverlay();
@@ -579,6 +1053,11 @@ function keyPressed() {
 
 // click to start
 function mousePressed() {
+    if (isMusicButtonClicked(mouseX, mouseY)) {
+        toggleMusic();
+        return;
+    }
+
     if (gameState === "start" || gameState === "gameover") {
         startGame();
     }
