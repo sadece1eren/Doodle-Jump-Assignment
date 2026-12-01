@@ -30,6 +30,10 @@ let jumpCount = 0; // how many times we've bounced this run
 let startTime = 0; // millis() when the run started, used to show survival time
 let finalTime = 0; // survival time, frozen the moment the run ends
 
+let confettiParticles = [];
+let celebratedThisRun = false; // only pop confetti once per run, the first time we beat the old best
+let newBestAlpha = 0;
+
 // background music variables
 const TRACKS = [
     {
@@ -284,6 +288,52 @@ class ScorePopup {
 
     isDead() {
         return this.life <= 0;
+    }
+}
+
+// a single confetti piece — celebrates beating your previous best
+class Confetti {
+    constructor() {
+        this.x = random(W);
+        this.y = -10 - random(40);
+        this.vx = random(-2, 2);
+        this.vy = random(-1, 1);
+        this.size = random(5, 9);
+        this.rot = random(TWO_PI);
+        this.spin = random(-0.2, 0.2);
+        this.life = 255;
+
+        let palette = [CYAN, PINK, GOLD, WHITE];
+        this.col = palette[floor(random(palette.length))];
+    }
+
+    update() {
+        this.vy += 0.15; // gravity, so it flutters down
+        this.x += this.vx;
+        this.y += this.vy;
+        this.rot += this.spin;
+        this.life -= 3;
+    }
+
+    draw() {
+        push();
+        translate(this.x, this.y);
+        rotate(this.rot);
+        rectMode(CENTER);
+        noStroke();
+        fill(this.col[0], this.col[1], this.col[2], this.life);
+        rect(0, 0, this.size, this.size * 0.6, 1);
+        pop();
+    }
+
+    isDead() {
+        return this.life <= 0 || this.y > H + 20;
+    }
+}
+
+function spawnConfetti(count) {
+    for (let i = 0; i < count; i++) {
+        confettiParticles.push(new Confetti());
     }
 }
 
@@ -628,6 +678,9 @@ function resetGame() {
     platforms = [];
     dustParticles = [];
     scorePopups = [];
+    confettiParticles = [];
+    celebratedThisRun = false;
+    newBestAlpha = 0;
     camY = 0;
     score = 0;
     level = 1;
@@ -984,6 +1037,21 @@ function draw() {
         if (score > highScore) {
             highScore = score;
             localStorage.setItem("doodleHighScore", highScore);
+
+            if (!celebratedThisRun) {
+                celebratedThisRun = true;
+                spawnConfetti(40);
+                newBestAlpha = 255;
+            }
+        }
+
+        for (let c of confettiParticles) {
+            c.update();
+        }
+        confettiParticles = confettiParticles.filter(c => !c.isDead());
+
+        if (newBestAlpha > 0) {
+            newBestAlpha = max(0, newBestAlpha - 3);
         }
 
         if (player.y > camY + H) {
@@ -1012,7 +1080,23 @@ function draw() {
 
     pop();
 
+    for (let c of confettiParticles) {
+        c.draw();
+    }
+
     drawScore();
+
+    if (newBestAlpha > 0) {
+        textFont("Pacifico");
+        textStyle(NORMAL);
+        textAlign(CENTER, CENTER);
+        textSize(26);
+        fill(GOLD[0], GOLD[1], GOLD[2], newBestAlpha);
+        text("New Best!", W / 2 + 2, H * 0.42 + 2);
+        fill(WHITE[0], WHITE[1], WHITE[2], newBestAlpha);
+        text("New Best!", W / 2, H * 0.42);
+    }
+
     if (levelAlpha > 0) {
         textFont("Pacifico");
         textStyle(NORMAL);
