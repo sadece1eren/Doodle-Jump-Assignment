@@ -2,15 +2,15 @@ html, body {
     margin: 0;
     padding: 0;
     height: 100%;
-    background: #08090b;
+    background: radial-gradient(circle at center, #240b36 0%, #0d041a 100%);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-family: 'Courier New', Consolas, monospace;
+    font-family: 'Rajdhani', sans-serif;
 }
 
 canvas {
     display: block;
-    border: 1px solid #2a2f33;
-    box-shadow: 0 0 30px rgba(80, 255, 170, 0.08);
+    border: 2px solid #ff2e9b;
+    box-shadow: 0 0 28px rgba(255, 46, 155, 0.35), 0 0 55px rgba(0, 245, 255, 0.2);
 }
