@@ -34,6 +34,9 @@ let confettiParticles = [];
 let celebratedThisRun = false; // only pop confetti once per run, the first time we beat the old best
 let newBestAlpha = 0;
 
+let helicopters = [];
+let nextHeliTime = 0;
+
 // background music variables
 const TRACKS = [
     {
@@ -337,6 +340,87 @@ function spawnConfetti(count) {
     }
 }
 
+// background police helicopter silhouette (visual only)
+class PoliceHelicopter {
+    constructor() {
+        this.dir = random() < 0.5 ? 1 : -1;
+        this.x = this.dir === 1 ? -70 : W + 70;
+        this.y = random(65, H * 0.56);
+        this.s = random(0.8, 1.05);
+        this.speed = random(1.1, 1.75) * this.dir;
+        this.phase = random(TWO_PI);
+    }
+
+    update() {
+        this.x += this.speed;
+        this.y += sin(frameCount * 0.05 + this.phase) * 0.22;
+    }
+
+    isOffScreen() {
+        return (this.dir === 1 && this.x > W + 85) || (this.dir === -1 && this.x < -85);
+    }
+
+    draw() {
+        push();
+        translate(this.x, this.y);
+        scale(this.dir * this.s, this.s);
+
+        // subtle searchlight cone
+        noStroke();
+        fill(210, 245, 255, 22);
+        triangle(12, 5, 36, 68, 4, 68);
+
+        // fuselage
+        fill(18, 7, 38, 225);
+        ellipse(2, 0, 34, 15);
+
+        // cockpit glass reflection
+        fill(75, 35, 115, 130);
+        arc(8, -1, 18, 10, -HALF_PI, 0.25);
+
+        // tail boom
+        fill(18, 7, 38, 225);
+        beginShape();
+        vertex(-12, -3);
+        vertex(-38, -2);
+        vertex(-38, 1);
+        vertex(-12, 4);
+        endShape(CLOSE);
+
+        // tail fin
+        triangle(-34, -2, -41, -11, -39, 3);
+
+        // tail rotor
+        stroke(18, 7, 38, 200);
+        strokeWeight(1.5);
+        let tailSpin = sin(frameCount * 0.7) * 5;
+        line(-39, -3 - tailSpin, -39, -3 + tailSpin);
+
+        // landing skids
+        stroke(18, 7, 38, 225);
+        strokeWeight(1.5);
+        line(-4, 7, -6, 11);
+        line(8, 7, 10, 11);
+        line(-11, 11, 15, 11);
+
+        // main rotor mast & blades
+        line(2, -7, 2, -12);
+        let bladeW = 26 * abs(cos(frameCount * 0.55)) + 4;
+        strokeWeight(1.8);
+        line(2 - bladeW, -12, 2 + bladeW, -12);
+
+        // police strobe lights
+        noStroke();
+        let flash = frameCount % 18 < 9;
+        fill(flash ? color(255, 45, 85, 230) : color(0, 220, 255, 230));
+        circle(-38, -11, 3.2);
+        fill(flash ? color(0, 220, 255, 220) : color(255, 45, 85, 220));
+        circle(2, 7, 3);
+
+        pop();
+    }
+}
+
 // player class
 class Player {
     constructor(x, y) {
@@ -591,6 +675,52 @@ class BreakingPlatform extends Platform {
     }
 }
 
+// spike platform — wide platform with deadly spikes covering one half
+class SpikePlatform extends Platform {
+    constructor(x, y, w) {
+        super(x, y, w);
+        this.type = "spike";
+        this.points = 10;
+        this.spikesOnLeft = random() < 0.5;
+    }
+
+    hitsSpikes(player) {
+        let spikeX1 = this.spikesOnLeft ? this.x : this.x + this.w * 0.5;
+        let spikeX2 = this.spikesOnLeft ? this.x + this.w * 0.5 : this.x + this.w;
+        let footLeft = player.x + 10;
+        let footRight = player.x + player.w - 10;
+        return footRight > spikeX1 + 2 && footLeft < spikeX2 - 2;
+    }
+
+    draw() {
+        let halfW = this.w * 0.5;
+        let spikeX = this.spikesOnLeft ? this.x : this.x + halfW;
+        let safeX = this.spikesOnLeft ? this.x + halfW : this.x;
+
+        noStroke();
+        fill(75, 25, 65);
+        rect(this.x, this.y, this.w, this.h, 4);
+
+        fill(...CYAN);
+        rect(safeX, this.y, halfW, this.h, 4);
+        fill(210, 252, 255, 190);
+        rect(safeX + 2, this.y + 1, halfW - 4, 3, 2);
+
+        fill(255, 45, 75);
+        rect(spikeX, this.y, halfW, 4, 2);
+
+        let spikeCount = floor(halfW / 10);
+        let stepW = halfW / spikeCount;
+        for (let i = 0; i < spikeCount; i++) {
+            let sx = spikeX + i * stepW;
+            fill(255, 45, 75);
+            triangle(sx + 1, this.y, sx + stepW * 0.5, this.y - 8, sx + stepW - 1, this.y);
+            fill(255, 220, 230);
+            triangle(sx + stepW * 0.35, this.y - 3, sx + stepW * 0.5, this.y - 8, sx + stepW * 0.65, this.y - 3);
+        }
+    }
+}
+
 // check for a landing and auto-bounce the player
 function checkPlatforms() {
     if (player.vy < 0) return; // only check while falling
@@ -599,6 +729,16 @@ function checkPlatforms() {
 
     for (let p of platforms) {
         if (!p.isLandable()) continue;
+
+        if (p instanceof SpikePlatform) {
+            let spikeHitY = player.prevBottom <= p.y + 4 && bottom >= p.y - 5;
+            if (spikeHitY && p.hitsSpikes(player)) {
+                spawnDust(player.x + player.w / 2, player.y + player.h / 2, 16);
+                gameState = "gameover";
+                finalTime = floor((millis() - startTime) / 1000);
+                return;
+            }
+        }
 
         let landing = player.prevBottom <= p.y + 2 && bottom >= p.y;
         let overlapX = player.x + player.w > p.x + 6 && player.x < p.x + p.w - 6;
@@ -657,6 +797,10 @@ function platformGenerator() {
         let r = random();
         if (r < 0.05) {
             platforms.push(new Platform(x, maxY, w, true));
+        } else if (level >= 15 && r < 0.22) {
+            let spikeW = random(120, 145);
+            let spikeX = random(max(0, prevCenter - maxOffset - spikeW / 2), min(W - spikeW, prevCenter + maxOffset - spikeW / 2));
+            platforms.push(new SpikePlatform(spikeX, maxY, spikeW));
         } else if (level >= 5 && r < 0.45) {
             platforms.push(new BreakingPlatform(x, maxY, w));
         } else if (level >= 10 && r < 0.60 && prev.type !== "breaking") {
@@ -681,6 +825,8 @@ function resetGame() {
     confettiParticles = [];
     celebratedThisRun = false;
     newBestAlpha = 0;
+    helicopters = [];
+    nextHeliTime = 0;
     camY = 0;
     score = 0;
     level = 1;
@@ -994,6 +1140,10 @@ function draw() {
         return;
     }
 
+    for (let h of helicopters) {
+        h.draw();
+    }
+
     if (gameState === "gameover") {
         drawScore();
         drawGameOver();
@@ -1002,6 +1152,20 @@ function draw() {
 
     // gameState === "playing" from here on
     if (!paused) {
+        if (level >= 15) {
+            if (nextHeliTime === 0) {
+                nextHeliTime = millis() + random(2000, 5000);
+            } else if (millis() >= nextHeliTime) {
+                helicopters.push(new PoliceHelicopter());
+                nextHeliTime = millis() + random(15000, 20000);
+            }
+        }
+
+        for (let h of helicopters) {
+            h.update();
+        }
+        helicopters = helicopters.filter(h => !h.isOffScreen());
+
         player.move();
         player.update();
         checkPlatforms();
