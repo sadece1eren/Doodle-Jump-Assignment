@@ -37,6 +37,9 @@ let newBestAlpha = 0;
 let helicopters = [];
 let nextHeliTime = 0;
 
+let cocktails = [];
+let doubleScoreEnd = 0;
+
 // background music variables
 const TRACKS = [
     {
@@ -72,7 +75,7 @@ let currentTrack = 0;
 let currentStep = 0;
 let trackBannerAlpha = 0;
 
-function playJumpSound() {
+function playJumpSound(isBoost = false) {
     if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     }
@@ -85,18 +88,44 @@ function playJumpSound() {
     let gain = audioCtx.createGain();
 
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(240, now);
-    osc.frequency.exponentialRampToValueAtTime(580, now + 0.12);
+    osc.frequency.setValueAtTime(isBoost ? 320 : 240, now);
+    osc.frequency.exponentialRampToValueAtTime(isBoost ? 960 : 580, now + (isBoost ? 0.2 : 0.12));
 
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.11, now + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    gain.gain.linearRampToValueAtTime(isBoost ? 0.14 : 0.11, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (isBoost ? 0.21 : 0.13));
 
     osc.connect(gain);
     gain.connect(audioCtx.destination);
 
     osc.start(now);
-    osc.stop(now + 0.14);
+    osc.stop(now + (isBoost ? 0.22 : 0.14));
+}
+
+function playCocktailSound() {
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+
+    let now = audioCtx.currentTime;
+    let notes = [987.77, 1318.51];
+    for (let i = 0; i < notes.length; i++) {
+        let t = now + i * 0.07;
+        let osc = audioCtx.createOscillator();
+        let gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(notes[i], t);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.12, t + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(t);
+        osc.stop(t + 0.23);
+    }
 }
 
 function playSynthNote(midi, dur, type, vol) {
@@ -264,11 +293,12 @@ function spawnDust(x, y, count) {
 }
 
 class ScorePopup {
-    constructor(x, y, points, col) {
+    constructor(x, y, points, col, prefix = "+") {
         this.x = x;
         this.y = y;
         this.points = points;
         this.col = col;
+        this.prefix = prefix;
         this.vy = -0.6;
         this.life = 255;
     }
@@ -284,13 +314,61 @@ class ScorePopup {
         textAlign(CENTER, TOP);
         textSize(15);
         fill(15, 5, 30, this.life);
-        text("+" + this.points, this.x + 1, this.y + 1);
+        text(this.prefix + this.points, this.x + 1, this.y + 1);
         fill(this.col[0], this.col[1], this.col[2], this.life);
-        text("+" + this.points, this.x, this.y);
+        text(this.prefix + this.points, this.x, this.y);
     }
 
     isDead() {
         return this.life <= 0;
+    }
+}
+
+// collectible Vice City cocktail — grants 2x points for 30 seconds
+class Cocktail {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.r = 12;
+        this.phase = random(TWO_PI);
+        this.collected = false;
+    }
+
+    draw() {
+        let bobY = this.y + sin(frameCount * 0.1 + this.phase) * 3;
+        push();
+        translate(this.x, bobY);
+
+        // soft neon aura
+        noStroke();
+        fill(255, 46, 155, 45 + sin(frameCount * 0.15 + this.phase) * 20);
+        circle(0, 0, 28);
+
+        // neon straw
+        stroke(...CYAN);
+        strokeWeight(1.8);
+        line(2, -3, 7, -12);
+
+        // cocktail drink fill (pink & sunset gold)
+        noStroke();
+        fill(...PINK);
+        triangle(-7, -4, 7, -4, 0, 3);
+        fill(...GOLD);
+        triangle(-5, -4, 5, -4, 0, -1);
+
+        // lime garnish on rim
+        fill(80, 245, 160);
+        arc(-7, -5, 7, 7, PI * 0.7, PI * 1.9);
+
+        // martini glass outline, stem & base
+        stroke(...WHITE);
+        strokeWeight(1.5);
+        noFill();
+        triangle(-8, -5, 8, -5, 0, 3);
+        line(0, 3, 0, 10);
+        line(-5, 10, 5, 10);
+
+        pop();
     }
 }
 
@@ -440,10 +518,11 @@ class Player {
     }
 
     // player jump (auto-triggered on landing, not a manual key)
-    jump() {
-        this.vy = this.jumpForce;
-        spawnDust(this.x + this.w / 2, this.y + this.h, 8); // dust kicks off the ground
-        playJumpSound();
+    jump(force = this.jumpForce) {
+        let isBoost = force < this.jumpForce;
+        this.vy = force;
+        spawnDust(this.x + this.w / 2, this.y + this.h, isBoost ? 16 : 8); // dust kicks off the ground
+        playJumpSound(isBoost);
         jumpCount++;
     }
 
@@ -721,6 +800,50 @@ class SpikePlatform extends Platform {
     }
 }
 
+// boost platform — blue spring pad with light-blue upward arrows that launches ~5 platforms up
+class BoostPlatform extends Platform {
+    constructor(x, y, w) {
+        super(x, y, w);
+        this.type = "boost";
+        this.points = 10;
+        this.boostForce = -25;
+    }
+
+    draw() {
+        stroke(140, 220, 255);
+        strokeWeight(1.2);
+        fill(24, 110, 255);
+        rect(this.x, this.y, this.w, this.h, 4);
+
+        noStroke();
+        fill(165, 235, 255);
+        let bob = sin(frameCount * 0.18) * 1;
+        let positions = [0.25, 0.5, 0.75];
+        for (let pos of positions) {
+            let ax = this.x + this.w * pos;
+            triangle(ax, this.y + 2 + bob, ax - 4, this.y + 7 + bob, ax + 4, this.y + 7 + bob);
+            rect(ax - 1.5, this.y + 7 + bob, 3, 4, 1);
+        }
+    }
+}
+
+// check for cocktail pickups
+function checkCocktails() {
+    let px = player.x + player.w / 2;
+    let py = player.y + player.h / 2;
+
+    for (let c of cocktails) {
+        if (c.collected) continue;
+        if (dist(px, py, c.x, c.y) < player.w * 0.5 + c.r) {
+            c.collected = true;
+            doubleScoreEnd = millis() + 30000;
+            spawnDust(c.x, c.y, 14);
+            playCocktailSound();
+            scorePopups.push(new ScorePopup(c.x, c.y - 12, "2X!", GOLD, ""));
+        }
+    }
+}
+
 // check for a landing and auto-bounce the player
 function checkPlatforms() {
     if (player.vy < 0) return; // only check while falling
@@ -745,12 +868,15 @@ function checkPlatforms() {
 
         if (landing && overlapX) {
             player.y = p.y - player.h;
-            player.jump();
+            player.jump(p instanceof BoostPlatform ? p.boostForce : player.jumpForce);
             player.squashTimer = 8;
 
             if (!p.scored) {
                 let pts = p.points;
                 if (level >= 5 && p.type !== "breaking") {
+                    pts *= 2;
+                }
+                if (millis() < doubleScoreEnd) {
                     pts *= 2;
                 }
                 score += pts;
@@ -797,16 +923,27 @@ function platformGenerator() {
         let r = random();
         if (r < 0.05) {
             platforms.push(new Platform(x, maxY, w, true));
-        } else if (level >= 15 && r < 0.22) {
+        } else if (level >= 20 && r < 0.12) {
+            platforms.push(new BoostPlatform(x, maxY, w));
+        } else if (level >= 15 && r < 0.27) {
             let spikeW = random(120, 145);
             let spikeX = random(max(0, prevCenter - maxOffset - spikeW / 2), min(W - spikeW, prevCenter + maxOffset - spikeW / 2));
             platforms.push(new SpikePlatform(spikeX, maxY, spikeW));
-        } else if (level >= 5 && r < 0.45) {
+        } else if (level >= 5 && r < 0.48) {
             platforms.push(new BreakingPlatform(x, maxY, w));
-        } else if (level >= 10 && r < 0.60 && prev.type !== "breaking") {
+        } else if (level >= 10 && r < 0.63 && prev.type !== "breaking") {
             platforms.push(new MovingPlatform(x, maxY, w));
         } else {
             platforms.push(new Platform(x, maxY, w, false));
+        }
+
+        if (random() < 0.01) {
+            let spawned = platforms[platforms.length - 1];
+            let cx = spawned.x + spawned.w / 2;
+            if (spawned instanceof SpikePlatform) {
+                cx = spawned.spikesOnLeft ? spawned.x + spawned.w * 0.75 : spawned.x + spawned.w * 0.25;
+            }
+            cocktails.push(new Cocktail(cx, spawned.y - 24));
         }
     }
 }
@@ -814,6 +951,7 @@ function platformGenerator() {
 // remove platforms that are below the screen, or fully faded breaking ones
 function removePlatforms() {
     platforms = platforms.filter(p => p.y < camY + H + 50 && !(p.broken && p.breakTimer > 18));
+    cocktails = cocktails.filter(c => !c.collected && c.y < camY + H + 50);
 }
 
 // start or restart game
@@ -827,6 +965,8 @@ function resetGame() {
     newBestAlpha = 0;
     helicopters = [];
     nextHeliTime = 0;
+    cocktails = [];
+    doubleScoreEnd = 0;
     camY = 0;
     score = 0;
     level = 1;
@@ -1000,6 +1140,16 @@ function drawScore() {
         drawWantedStar(cx, starY, 5.2, 2.2);
     }
 
+    if (gameState === "playing" && millis() < doubleScoreEnd) {
+        let rem = ceil((doubleScoreEnd - millis()) / 1000);
+        textAlign(LEFT, TOP);
+        textSize(14);
+        fill(15, 5, 30, 180);
+        text("2X  " + rem + "s", 13, 35);
+        fill(...GOLD);
+        text("2X  " + rem + "s", 12, 34);
+    }
+
     drawMusicButton();
 
     textAlign(RIGHT, TOP);
@@ -1151,6 +1301,10 @@ function draw() {
     }
 
     // gameState === "playing" from here on
+    if (paused && millis() < doubleScoreEnd) {
+        doubleScoreEnd += deltaTime;
+    }
+
     if (!paused) {
         if (level >= 15) {
             if (nextHeliTime === 0) {
@@ -1168,6 +1322,7 @@ function draw() {
 
         player.move();
         player.update();
+        checkCocktails();
         checkPlatforms();
         updateCam();
 
@@ -1230,6 +1385,10 @@ function draw() {
 
     for (let p of platforms) {
         p.draw();
+    }
+
+    for (let c of cocktails) {
+        c.draw();
     }
 
     for (let d of dustParticles) {
