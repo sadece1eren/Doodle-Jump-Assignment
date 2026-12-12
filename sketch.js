@@ -102,6 +102,33 @@ function playJumpSound(isBoost = false) {
     osc.stop(now + (isBoost ? 0.22 : 0.14));
 }
 
+function playDriftSound() {
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+    }
+
+    let now = audioCtx.currentTime;
+    let osc = audioCtx.createOscillator();
+    let gain = audioCtx.createGain();
+
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.16);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.09, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.18);
+}
+
 function playCocktailSound() {
     if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -420,10 +447,10 @@ function spawnConfetti(count) {
 
 // background police helicopter silhouette (visual only)
 class PoliceHelicopter {
-    constructor() {
-        this.dir = random() < 0.5 ? 1 : -1;
+    constructor(customY = null, customDir = null) {
+        this.dir = customDir !== null ? customDir : (random() < 0.5 ? 1 : -1);
         this.x = this.dir === 1 ? -70 : W + 70;
-        this.y = random(65, H * 0.56);
+        this.y = customY !== null ? customY : random(65, H * 0.56);
         this.s = random(0.8, 1.05);
         this.speed = random(1.1, 1.75) * this.dir;
         this.phase = random(TWO_PI);
@@ -508,6 +535,7 @@ class Player {
         this.h = 42;
         this.speed = 5;
 
+        this.vx = 0;
         this.vy = 0;
         this.gravity = 0.6;
         this.jumpForce = -13;
@@ -520,6 +548,9 @@ class Player {
     // player jump (auto-triggered on landing, not a manual key)
     jump(force = this.jumpForce) {
         let isBoost = force < this.jumpForce;
+        if (!isBoost && level >= 25) {
+            force = this.jumpForce * 1.09;
+        }
         this.vy = force;
         spawnDust(this.x + this.w / 2, this.y + this.h, isBoost ? 16 : 8); // dust kicks off the ground
         playJumpSound(isBoost);
@@ -528,23 +559,13 @@ class Player {
 
     update() {
         this.prevBottom = this.y + this.h;
-        this.vy += this.gravity;
+        this.x += this.vx;
+        this.vx *= 0.91;
+        if (abs(this.vx) < 0.05) this.vx = 0;
+
+        let grav = level >= 25 ? this.gravity * 1.18 : this.gravity;
+        this.vy += grav;
         this.y += this.vy;
-
-        if (this.squashTimer > 0) this.squashTimer--;
-    }
-
-    // player movement
-    move() {
-        if (keyIsDown(LEFT_ARROW) || keyIsDown(65)) {
-            this.x -= this.speed;
-            this.facingDir = -1;
-        }
-
-        if (keyIsDown(RIGHT_ARROW) || keyIsDown(68)) {
-            this.x += this.speed;
-            this.facingDir = 1;
-        }
 
         // go to the other side
         if (this.x > W) {
@@ -553,6 +574,22 @@ class Player {
 
         if (this.x + this.w < 0) {
             this.x = W;
+        }
+
+        if (this.squashTimer > 0) this.squashTimer--;
+    }
+
+    // player movement
+    move() {
+        let moveSpeed = level >= 25 ? this.speed * 1.32 : this.speed;
+        if (keyIsDown(LEFT_ARROW) || keyIsDown(65)) {
+            this.x -= moveSpeed;
+            this.facingDir = -1;
+        }
+
+        if (keyIsDown(RIGHT_ARROW) || keyIsDown(68)) {
+            this.x += moveSpeed;
+            this.facingDir = 1;
         }
     }
 
@@ -659,7 +696,7 @@ class Platform {
         this.w = w;
         this.h = 14;
         this.type = isBonus ? "bonus" : "normal";
-        this.points = isBonus ? 10 : 1;
+        this.points = isBonus ? 10 : 100;
         this.scored = false;
     }
 
@@ -696,7 +733,8 @@ class MovingPlatform extends Platform {
     }
 
     update() {
-        this.x += this.speed;
+        let mult = level >= 25 ? 1.35 : 1;
+        this.x += this.speed * mult;
 
         if (this.x < 0 || this.x + this.w > W) {
             this.speed *= -1;
@@ -827,6 +865,38 @@ class BoostPlatform extends Platform {
     }
 }
 
+// drift platform — neon purple pad that flings the player sideways on landing
+class DriftPlatform extends Platform {
+    constructor(x, y, w) {
+        super(x, y, w);
+        this.type = "drift";
+        this.points = 10;
+        this.dir = random() < 0.5 ? -1 : 1;
+        this.driftForce = 12.5;
+    }
+
+    draw() {
+        stroke(225, 155, 255);
+        strokeWeight(1.2);
+        fill(150, 42, 255);
+        rect(this.x, this.y, this.w, this.h, 4);
+
+        noStroke();
+        let shift = ((frameCount * 0.45) % 12) * this.dir;
+        let cy = this.y + this.h * 0.5;
+        let positions = [0.25, 0.5, 0.75];
+        for (let i = 0; i < positions.length; i++) {
+            let ax = this.x + this.w * positions[i] + shift * 0.35;
+            fill(245, 210, 255, 220);
+            triangle(
+                ax + 4 * this.dir, cy,
+                ax - 3 * this.dir, cy - 3.5,
+                ax - 3 * this.dir, cy + 3.5
+            );
+        }
+    }
+}
+
 // check for cocktail pickups
 function checkCocktails() {
     let px = player.x + player.w / 2;
@@ -871,6 +941,13 @@ function checkPlatforms() {
             player.jump(p instanceof BoostPlatform ? p.boostForce : player.jumpForce);
             player.squashTimer = 8;
 
+            if (p instanceof DriftPlatform) {
+                player.vx = p.dir * p.driftForce;
+                player.facingDir = p.dir;
+                spawnDust(player.x + player.w / 2, p.y, 10);
+                playDriftSound();
+            }
+
             if (!p.scored) {
                 let pts = p.points;
                 if (level >= 5 && p.type !== "breaking") {
@@ -907,31 +984,52 @@ function updateCam() {
 
 // keep generating platforms above the camera
 function platformGenerator() {
+    let v0 = abs(level >= 25 ? player.jumpForce * 1.09 : player.jumpForce);
+    let g = level >= 25 ? player.gravity * 1.18 : player.gravity;
+    let moveSpeed = level >= 25 ? player.speed * 1.32 : player.speed;
+    let upFrames = floor((v0 - 1e-6) / g);
+    let maxJumpH = upFrames * (v0 - g * (upFrames + 1) / 2);
+
     let step = min(floor(score / 50), 4);
-    let minGap = 75 + step * 7;
-    let maxGap = 112 + step * 5;
-    let minW = 85 - step * 5;
-    let maxW = 115 - step * 5;
-    let maxOffset = min(100 + score, 200);
+    let hard = level >= 25;
+    let minGap = min(75 + step * 7 + (hard ? 6 : 0), floor(maxJumpH * 0.72));
+    let maxGap = min(112 + step * 5 + (hard ? 8 : 0), floor(maxJumpH * 0.85));
+    let minW = 85 - step * 5 - (hard ? 8 : 0);
+    let maxW = 115 - step * 5 - (hard ? 8 : 0);
 
     while (maxY > camY - 100) {
-        maxY -= random(minGap, maxGap);
+        let gap = random(minGap, maxGap);
+        maxY -= gap;
         let w = random(minW, maxW);
         let prev = platforms[platforms.length - 1];
         let prevCenter = prev.x + prev.w / 2;
+        if (prev instanceof SpikePlatform) {
+            prevCenter = prev.spikesOnLeft ? prev.x + prev.w * 0.75 : prev.x + prev.w * 0.25;
+        }
+
+        let airFrames = (v0 / g) + sqrt(2 * max(0, maxJumpH - gap) / g);
+        let maxOffset = min(100 + score, floor(airFrames * moveSpeed * 0.85 + 25), W * 0.5);
+
         let x = random(max(0, prevCenter - maxOffset - w / 2), min(W - w, prevCenter + maxOffset - w / 2));
         let r = random();
         if (r < 0.05) {
             platforms.push(new Platform(x, maxY, w, true));
         } else if (level >= 20 && r < 0.12) {
             platforms.push(new BoostPlatform(x, maxY, w));
-        } else if (level >= 15 && r < 0.27) {
+        } else if (level >= 25 && r < 0.24) {
+            platforms.push(new DriftPlatform(x, maxY, w));
+        } else if (level >= 15 && r < (hard ? 0.40 : 0.34)) {
             let spikeW = random(120, 145);
             let spikeX = random(max(0, prevCenter - maxOffset - spikeW / 2), min(W - spikeW, prevCenter + maxOffset - spikeW / 2));
-            platforms.push(new SpikePlatform(spikeX, maxY, spikeW));
-        } else if (level >= 5 && r < 0.48) {
+            let sp = new SpikePlatform(spikeX, maxY, spikeW);
+            let safeCenter = sp.spikesOnLeft ? sp.x + sp.w * 0.75 : sp.x + sp.w * 0.25;
+            if (abs(safeCenter - prevCenter) > maxOffset) {
+                sp.spikesOnLeft = !sp.spikesOnLeft;
+            }
+            platforms.push(sp);
+        } else if (level >= 5 && r < (hard ? 0.58 : 0.52)) {
             platforms.push(new BreakingPlatform(x, maxY, w));
-        } else if (level >= 10 && r < 0.63 && prev.type !== "breaking") {
+        } else if (level >= 10 && r < (hard ? 0.74 : 0.66) && prev.type !== "breaking") {
             platforms.push(new MovingPlatform(x, maxY, w));
         } else {
             platforms.push(new Platform(x, maxY, w, false));
@@ -1106,6 +1204,74 @@ function drawWantedStar(cx, cy, r1, r2) {
         vertex(cx + cos(angle) * r, cy + sin(angle) * r);
     }
     endShape(CLOSE);
+}
+
+function getPerimeterPoint(d) {
+    const perim = 2 * (W + H);
+    d = ((d % perim) + perim) % perim;
+    if (d < W) {
+        return { x: d, y: 0 };
+    } else if (d < W + H) {
+        return { x: W, y: d - W };
+    } else if (d < 2 * W + H) {
+        return { x: W - (d - W - H), y: H };
+    } else {
+        return { x: 0, y: H - (d - 2 * W - H) };
+    }
+}
+
+// roaming red & blue police lights around the screen frame at 6 stars (level 25+)
+function drawPoliceBorderLights() {
+    push();
+    const perim = 2 * (W + H);
+    const headRed = (frameCount * 10) % perim;
+    const headBlue = (headRed + perim * 0.5) % perim;
+    const beacons = [
+        { head: headRed, col: [255, 35, 75] },
+        { head: headBlue, col: [0, 195, 255] }
+    ];
+
+    const trailSteps = 26;
+    const stepLen = 14;
+    noFill();
+
+    for (let b of beacons) {
+        for (let i = trailSteps; i >= 0; i--) {
+            let t = 1 - i / trailSteps;
+            let p1 = getPerimeterPoint(b.head - i * stepLen);
+            let p2 = getPerimeterPoint(b.head - (i + 1) * stepLen);
+            let bend = p1.x !== p2.x && p1.y !== p2.y;
+            let cx = (p1.x === 0 || p1.x === W) ? p1.x : p2.x;
+            let cy = (p1.y === 0 || p1.y === H) ? p1.y : p2.y;
+
+            stroke(b.col[0], b.col[1], b.col[2], t * t * 55);
+            strokeWeight(14);
+            if (bend) {
+                line(p1.x, p1.y, cx, cy);
+                line(cx, cy, p2.x, p2.y);
+            } else {
+                line(p1.x, p1.y, p2.x, p2.y);
+            }
+
+            stroke(b.col[0], b.col[1], b.col[2], t * t * 210);
+            strokeWeight(4);
+            if (bend) {
+                line(p1.x, p1.y, cx, cy);
+                line(cx, cy, p2.x, p2.y);
+            } else {
+                line(p1.x, p1.y, p2.x, p2.y);
+            }
+        }
+
+        let tip = getPerimeterPoint(b.head);
+        noStroke();
+        fill(b.col[0], b.col[1], b.col[2], 90);
+        circle(tip.x, tip.y, 26);
+        fill(255, 245, 255, 220);
+        circle(tip.x, tip.y, 7);
+        noFill();
+    }
+    pop();
 }
 
 // draw score
@@ -1306,7 +1472,16 @@ function draw() {
     }
 
     if (!paused) {
-        if (level >= 15) {
+        if (level >= 25) {
+            while (helicopters.length < 2) {
+                let other = helicopters[0];
+                let hy = other
+                    ? (other.y < H * 0.32 ? random(H * 0.36, H * 0.56) : random(65, H * 0.28))
+                    : random(65, H * 0.56);
+                let hdir = other ? -other.dir : null;
+                helicopters.push(new PoliceHelicopter(hy, hdir));
+            }
+        } else if (level >= 15) {
             if (nextHeliTime === 0) {
                 nextHeliTime = millis() + random(2000, 5000);
             } else if (millis() >= nextHeliTime) {
@@ -1408,6 +1583,7 @@ function draw() {
     }
 
     drawScore();
+    if (level >= 25) drawPoliceBorderLights();
 
     if (newBestAlpha > 0) {
         textFont("Pacifico");
