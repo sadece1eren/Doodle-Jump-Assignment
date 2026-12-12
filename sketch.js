@@ -696,7 +696,7 @@ class Platform {
         this.w = w;
         this.h = 14;
         this.type = isBonus ? "bonus" : "normal";
-        this.points = isBonus ? 10 : 100;
+        this.points = isBonus ? 10 : 1;
         this.scored = false;
     }
 
