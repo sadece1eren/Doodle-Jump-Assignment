@@ -13,9 +13,16 @@
 - Keyboard controls.
 - Auto jump (triggered by landing).
 - Normal, Moving, Breakable and Bonus platforms.
+- Spike platforms (from Level 15), with spikes covering one half of the platform; landing on them ends the run.
+- Boost platforms (from Level 20), launching the player significantly higher than a normal jump.
+- Drift platforms (from Level 25), flinging the player sideways on landing.
 - Progressively increasing platform diversity and spacing, affected by a player's score and level.
 - Scoring, depending on platform type. Score is also doubled at Level 5, except on Breaking platforms.
+- Collectible cocktails granting a temporary 2x score multiplier, shown as a countdown.
 - Level progression, with an in-game notification for when you level up. Also includes GTA-style wanted stars.
+- Background police helicopters appearing from Level 15, escalating to a pair from Level 25.
+- Roaming red and blue police lights around the screen border from Level 25.
+- Increased difficulty from Level 25: faster player movement, stronger gravity, and faster-moving platforms.
 - Local storage of top score.
 - Confetti visual FX when a new high score is achieved.
 - Animated Vice City style background including a gradient sky, city skyline and palm trees.
